@@ -1,3 +1,7 @@
+1.2.1
+ - setup: let setuptools find all subpackages (they were only included as
+   package data)
+ - setup: remove patterns that do not match any files from `MANIFEST.in`
 1.2.0
  - feat: new CLI `dcoraid-archive-circle` for archiving an entire circle
    in the BagIt format
