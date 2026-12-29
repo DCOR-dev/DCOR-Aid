@@ -140,6 +140,8 @@ class UploadJob:
         if resource_supplements is not None:
             resource_supplements = [resource_supplements[ii] for ii in so]
 
+        # Compression replaces entries in self.paths with temporary files.
+        self._source_paths = resolved_paths.copy()
         self.paths = resolved_paths
         self.resource_names = resource_names
         #: Important supplementary resource schema metadata that will
@@ -188,9 +190,15 @@ class UploadJob:
         --------
         from_upload_job_state: to recreate a job from a state
         """
+        # A retry can rebuild the cache from the source, but SHA256
+        # verification without an ETag needs the exact uploaded file.
+        resource_paths = [str(pp) for pp in self._source_paths]
+        for ii, path in enumerate(self.paths_uploaded):
+            if self.etags[ii] is None:
+                resource_paths[ii] = str(path)
         uj_state = {
             "dataset_id": self.dataset_id,
-            "resource_paths": [str(pp) for pp in self.paths],
+            "resource_paths": resource_paths,
             "resource_names": self.resource_names,
             "resource_supplements": self.supplements,
             "resource_etags": self.etags,
@@ -485,6 +493,11 @@ class UploadJob:
                     # in task_upload_resources, so there is no danger that
                     # an uncompressed resource would be uploaded.
                     continue
+
+                # A cached copy may have been evicted before a retry.
+                if path != self._source_paths[ii] and not path.exists():
+                    path = self._source_paths[ii]
+                    self.paths[ii] = path
 
                 with IntegrityChecker(path) as ic:
                     # check for compression
