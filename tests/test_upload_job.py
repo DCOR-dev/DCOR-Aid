@@ -446,3 +446,40 @@ def test_state_compress_reuse():
         uj.task_compress_resources()
         with pytest.raises(AssertionError):
             mockobj.assert_called()
+
+
+@pytest.mark.parametrize("etag", [None, "test-etag"])
+def test_state_compress_retry_missing_cache(tmp_path, etag):
+    """Retry compression from the source if the cached copy was removed."""
+    source = tmp_path / "input.rtdc"
+    source.write_bytes(b"original")
+    with mock.patch.object(dclab, "new_dataset"):
+        uj = job.UploadJob(api=mock.Mock(), dataset_id="test",
+                           resource_paths=[source], cache_dir=tmp_path)
+
+    def compress(path_in, path_out):
+        path_out.write_bytes(b"compressed " + path_in.read_bytes())
+
+    with mock.patch.object(job, "resource_exists", return_value=False), \
+            mock.patch.object(job, "IntegrityChecker") as checker, \
+            mock.patch.object(job, "compress", compress), \
+            mock.patch.object(job, "resource_add", return_value=(0, etag)):
+        ic = checker.return_value.__enter__.return_value
+        ic.check_compression.return_value = [
+            mock.Mock(data={"uncompressed": True})]
+        uj.task_compress_resources()
+        cached = uj.paths[0]
+        assert cached != source
+        cached.unlink()
+
+        uj.set_state("error")
+        uj.retry_upload()
+        uj.task_compress_resources()
+        assert uj.state == "parcel"
+        assert uj.paths == [cached]
+        assert cached.read_bytes() == b"compressed original"
+        assert uj.__getstate__()["resource_paths"] == [str(source.resolve())]
+        uj.task_upload_resources()
+
+    expected = cached if etag is None else source.resolve()
+    assert uj.__getstate__()["resource_paths"] == [str(expected)]
